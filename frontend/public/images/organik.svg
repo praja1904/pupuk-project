@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">
+  <defs><linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#b8d1a7"/><stop offset="1" stop-color="#6f9e64"/></linearGradient></defs>
+  <rect width="320" height="220" fill="url(#b)"/>
+  <ellipse cx="160" cy="183" rx="95" ry="18" fill="#416846" opacity=".24"/>
+  <g transform="translate(82 22)">
+    <path d="M20 40h116l18 125H2Z" fill="#eee9d4" stroke="#cbd2be" stroke-width="4"/>
+    <path d="M20 40h116l-8 26H28Z" fill="#dddcbf"/>
+    <rect x="2" y="66" width="152" height="99" fill="#fff"/>
+    <path d="M2 66h152v38H2Z" fill="#557c42"/>
+    <circle cx="78" cy="126" r="28" fill="#dcebcf"/>
+    <path d="M78 145c-24-13-19-34-1-44 19 12 19 31 1 44Z" fill="#578d48"/>
+    <text x="78" y="92" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="14" font-weight="700">ORGANIK</text>
+  </g>
+</svg>

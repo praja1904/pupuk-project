@@ -1,15 +1,30 @@
 services:
+  consul:
+    image: hashicorp/consul:1.20
+    command: agent -dev -client=0.0.0.0 -ui
+    ports:
+      - "8500:8500"
+    healthcheck:
+      test: ["CMD", "consul", "members"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pupuk-net
+
   postgres:
     image: postgres:16-alpine
+    container_name: pupuk-postgres
+    command: ["postgres", "-c", "timezone=Asia/Jakarta"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_PORT}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-      - ./db/02-users.sql:/docker-entrypoint-initdb.d/02-users.sql:ro
-      - ./db/03-users.sql:/docker-entrypoint-initdb.d/03-users.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -18,17 +33,290 @@ services:
     networks:
       - pupuk-net
 
+  schema-init:
+    image: postgres:16-alpine
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["psql -v ON_ERROR_STOP=1 -f /db/init.sql"]
+    volumes:
+      - ./db/init.sql:/db/init.sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pupuk-net
+
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
+    container_name: pupuk-rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: guest
       RABBITMQ_DEFAULT_PASS: guest
     ports:
-      - "15672:15672"
+      - "${RABBITMQ_PORT}:5672"
+      - "${RABBITMQ_UI_PORT}:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
+      interval: 15s
+      timeout: 15s
       retries: 5
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    networks:
+      - pupuk-net
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    environment:
+      TZ: Asia/Jakarta
+      PORT: 3100
+      SERVICE_NAME: auth-service
+      CONSUL_URL: http://consul:8500
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      JWT_SECRET: ${JWT_SECRET}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    depends_on:
+      consul:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      schema-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pupuk-net
+
+  master-data-service:
+    build:
+      context: .
+      dockerfile: services/master-data-service/Dockerfile
+    environment:
+      TZ: Asia/Jakarta
+      PORT: 3101
+      SERVICE_NAME: master-data-service
+      CONSUL_URL: http://consul:8500
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      JWT_SECRET: ${JWT_SECRET}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    depends_on:
+      consul:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      schema-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3101/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pupuk-net
+
+  report-service:
+    build:
+      context: .
+      dockerfile: services/report-service/Dockerfile
+    environment:
+      TZ: Asia/Jakarta
+      PORT: 3105
+      SERVICE_NAME: report-service
+      CONSUL_URL: http://consul:8500
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      JWT_SECRET: ${JWT_SECRET}
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    depends_on:
+      consul:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      schema-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3105/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pupuk-net
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: services/inventory-service/Dockerfile
+    environment:
+      TZ: Asia/Jakarta
+      PORT: 3001
+      SERVICE_NAME: inventory-service
+      CONSUL_URL: http://consul:8500
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      JWT_SECRET: ${JWT_SECRET}
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      SERVICE_ADDRESS: inventory-service
+      MASTER_SERVICE_NAME: master-data-service
+    depends_on:
+      consul:
+        condition: service_healthy
+      master-data-service:
+        condition: service_healthy
+      report-service:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      schema-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pupuk-net
+
+  allocation-service:
+    build:
+      context: .
+      dockerfile: services/allocation-service/Dockerfile
+    environment:
+      TZ: Asia/Jakarta
+      PORT: 3002
+      SERVICE_NAME: allocation-service
+      CONSUL_URL: http://consul:8500
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      JWT_SECRET: ${JWT_SECRET}
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      SERVICE_ADDRESS: allocation-service
+    depends_on:
+      consul:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      report-service:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      schema-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:3002/health')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pupuk-net
+
+  sales-service:
+    build:
+      context: .
+      dockerfile: services/sales-service/Dockerfile
+    scale: 3
+    environment:
+      TZ: Asia/Jakarta
+      PORT: 3000
+      SERVICE_NAME: sales-service
+      CONSUL_URL: http://consul:8500
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      JWT_SECRET: ${JWT_SECRET}
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      SERVICE_ADDRESS: sales-service
+    depends_on:
+      consul:
+        condition: service_healthy
+      master-data-service:
+        condition: service_healthy
+      allocation-service:
+        condition: service_healthy
+      report-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      schema-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pupuk-net
+
+  frontend:
+    build:
+      context: ./frontend
+    networks:
+      - pupuk-net
+
+  sales-load-balancer:
+    image: nginx:1.27-alpine
+    ports:
+      - "${NGINX_PORT}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/proxy_params:/etc/nginx/proxy_params:ro
+    depends_on:
+      frontend:
+        condition: service_started
+      auth-service:
+        condition: service_healthy
+      master-data-service:
+        condition: service_healthy
+      sales-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      allocation-service:
+        condition: service_healthy
+      report-service:
+        condition: service_healthy
     networks:
       - pupuk-net
 
@@ -45,97 +333,9 @@ services:
     networks:
       - pupuk-net
 
-  auth-service:
-    build: ./services/auth-service
-    environment:
-      - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      - JWT_SECRET=${JWT_SECRET:-rahasia-negara}
-    ports: ["3003:3003"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-    networks: [pupuk-net]
-
-  inventory-service:
-    build: ./services/inventory-service
-    environment:
-      - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      - JWT_SECRET=${JWT_SECRET:-rahasia-negara}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    networks: [pupuk-net]
-
-  allocation-service:
-    build: ./services/allocation-service
-    environment:
-      - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    networks: [pupuk-net]
-
-  # C5: Instance Pertama
-  sales-service:
-    build: ./services/sales-service
-    environment:
-      - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
-      - JWT_SECRET=${JWT_SECRET:-rahasia-negara}
-      - PORT=3002
-    depends_on:
-      postgres:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks: [pupuk-net]
-
-  # C5: Instance Kedua (Load Balancing)
-  sales-service-2:
-    build: ./services/sales-service
-    environment:
-      - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
-      - JWT_SECRET=${JWT_SECRET:-rahasia-negara}
-      - PORT=3002
-    depends_on:
-      postgres:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks: [pupuk-net]
-
-  report-service:
-    build: ./services/report-service
-    environment:
-      - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
-      - JWT_SECRET=${JWT_SECRET:-rahasia-negara}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks: [pupuk-net]
-
-  nginx:
-    image: nginx:alpine
-    ports:
-      - "80:80"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./frontend:/usr/share/nginx/html:ro
-    depends_on:
-      - inventory-service
-      - allocation-service
-      - sales-service
-      - sales-service-2
-      - report-service
-      - auth-service
-    networks: [pupuk-net]
-
 volumes:
   pgdata:
+  rabbitmqdata:
 
 networks:
   pupuk-net:

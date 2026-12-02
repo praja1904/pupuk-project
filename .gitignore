@@ -1,7 +1,10 @@
-.env
-.env.*
-!.env.example
 node_modules/
 __pycache__/
-*.py[cod]
-.DS_Store
+*.pyc
+.env
+dist/
+build/
+.vscode/
+.idea/
+*.log
+pgdata/
