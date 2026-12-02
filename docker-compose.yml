@@ -302,6 +302,7 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/proxy_params:/etc/nginx/proxy_params:ro
+      - ./nginx/least_connections.conf:/etc/nginx/lb-algorithm.conf:ro
     depends_on:
       frontend:
         condition: service_started
@@ -316,6 +317,24 @@ services:
       allocation-service:
         condition: service_healthy
       report-service:
+        condition: service_healthy
+    networks:
+      - pupuk-net
+
+  sales-load-balancer-round-robin:
+    image: nginx:1.27-alpine
+    profiles:
+      - benchmark
+    ports:
+      - "${NGINX_RR_PORT:-8081}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/proxy_params:/etc/nginx/proxy_params:ro
+      - ./nginx/round_robin.conf:/etc/nginx/lb-algorithm.conf:ro
+    depends_on:
+      frontend:
+        condition: service_started
+      sales-service:
         condition: service_healthy
     networks:
       - pupuk-net

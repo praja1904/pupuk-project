@@ -43,6 +43,13 @@ try {
   const kiosk = await login("kios", "kios123");
   assert(kiosk.user.kioskCode === "KIOSK-01", "Login kios tidak menyertakan KIOSK-01");
   const kioskHeaders = { Authorization: `Bearer ${kiosk.token}` };
+  const kioskBenchmarkResponse = await fetch(
+    `${baseUrl}/api/sales/benchmark/load?durationMs=20`,
+    { headers: kioskHeaders }
+  );
+  assert(kioskBenchmarkResponse.status === 403, "Endpoint benchmark seharusnya hanya dapat diakses Super Admin");
+  await kioskBenchmarkResponse.text();
+
   let kioskSummaryDenied = false;
   try {
     await request("/api/sales/summary", { headers: kioskHeaders });
@@ -69,6 +76,13 @@ try {
     Array.from({ length: 6 }, () => request("/api/sales/whoami", { headers: superHeaders }))
   );
   assert(new Set(whoami.map(row => row.instanceId)).size >= 2, "Tidak menemukan beberapa instance Sales");
+
+  const invalidBenchmarkResponse = await fetch(
+    `${baseUrl}/api/sales/benchmark/load?durationMs=251`,
+    { headers: superHeaders }
+  );
+  assert(invalidBenchmarkResponse.status === 400, "Endpoint benchmark seharusnya menolak durasi di luar batas");
+  await invalidBenchmarkResponse.text();
 
   const discovery = await request("/api/discovery", { headers: superHeaders });
   assert(discovery.allocationInstance && discovery.inventoryInstance, "Discovery Allocation atau Inventory tidak tersedia");

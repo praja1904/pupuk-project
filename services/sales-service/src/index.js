@@ -21,6 +21,15 @@ app.use(authenticate);
 
 app.get("/whoami", (_req, res) => res.json({ instanceId, service: "sales" }));
 
+app.get("/benchmark/load", allowRoles("super_admin"), async (req, res) => {
+  const durationMs = Number(req.query.durationMs);
+  if (!Number.isSafeInteger(durationMs) || durationMs < 20 || durationMs > 250) {
+    return res.status(400).json({ error: "durationMs harus berupa bilangan bulat antara 20 dan 250" });
+  }
+  await new Promise(resolve => setTimeout(resolve, durationMs));
+  res.json({ instanceId, durationMs });
+});
+
 app.get("/service-status", allowRoles("super_admin"), async (_req, res) => {
   const serviceDefinitions = [
     { name: "auth-service", label: "Auth" },
