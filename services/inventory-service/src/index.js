@@ -1,7 +1,7 @@
 const express = require("express");
 const { randomUUID } = require("crypto");
 const { Pool } = require("pg");
-const { authenticate, allowRoles, registerService, discoverService, internalHeaders } = require("../../shared/node/platform");
+const { authenticate, allowRoles, benchmarkLoad, registerService, discoverService, internalHeaders } = require("../../shared/node/platform");
 const { insertOutbox, startOutboxPublisher } = require("../../shared/node/outbox");
 const { validateMaster } = require("../../shared/node/masterClient");
 
@@ -19,6 +19,7 @@ const db = new Pool({
 
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "inventory", instanceId }));
 app.use(authenticate);
+app.get("/benchmark/load", allowRoles("super_admin"), benchmarkLoad("inventory", instanceId));
 
 app.get("/stock", allowRoles("super_admin", "warehouse", "kiosk"), async (req, res) => {
   try {

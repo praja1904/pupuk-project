@@ -1,6 +1,6 @@
 const express = require("express");
 const { Pool } = require("pg");
-const { authenticate, allowRoles, registerService } = require("../shared/node/platform");
+const { authenticate, allowRoles, benchmarkLoad, registerService } = require("../shared/node/platform");
 
 const app = express();
 app.use(express.json({ limit: "32kb" }));
@@ -8,6 +8,7 @@ app.get("/health", (_req, res) => res.json({ status: "ok", service: "master-data
 app.use(authenticate);
 
 const port = Number(process.env.PORT || 3101);
+const instanceId = process.env.HOSTNAME || "master-data-unknown";
 const db = new Pool({
   host: process.env.POSTGRES_HOST,
   port: Number(process.env.POSTGRES_PORT || 5432),
@@ -23,6 +24,8 @@ const entities = {
   farmers: { table: "app_farmers", fields: ["code", "name", "phone", "address"] },
   fertilizers: { table: "app_fertilizers", fields: ["code", "name", "price_per_kg"] }
 };
+
+app.get("/benchmark/load", allowRoles("super_admin"), benchmarkLoad("master-data", instanceId));
 
 function getEntity(name) {
   return entities[name];

@@ -9,8 +9,8 @@ AgriPay mengelola penerimaan pupuk, stok, alokasi kios, perpindahan antar lokasi
 ## Arsitektur yang dapat dibuktikan
 
 - **Frontend:** React dengan tampilan berdasarkan peran pengguna.
-- **API Gateway dan load balancer:** Nginx meneruskan API penjualan ke tiga replika Sales Service. Gateway utama memakai `least_conn`; gateway Round Robin terpisah tersedia untuk benchmark.
-- **Service discovery:** Consul menyimpan registrasi dan health check layanan. Sales Service mencari Allocation dan Inventory Service melalui Consul saat menjalankan transaksi. Nginx menemukan replika Sales melalui DNS Docker, bukan melalui Consul.
+- **API Gateway dan load balancer:** Nginx meneruskan API ke enam layanan aplikasi, masing-masing dengan tiga replika. Gateway utama memakai `least_conn`; gateway Round Robin terpisah tersedia untuk benchmark. Nginx menemukan alamat replika melalui DNS Docker.
+- **Service discovery:** Consul menyimpan registrasi dan health check layanan. Sales Service mencari Allocation dan Inventory Service melalui Consul saat menjalankan transaksi.
 - **Autentikasi:** Auth Service menerbitkan JWT bertanda tangan. Layanan memeriksa token dan peran, sementara panggilan antarlayanan memakai token internal.
 - **Backend:** Node.js untuk Auth, Master Data, Inventory, Sales, dan Report; Python/Flask untuk Allocation.
 - **Penyimpanan dan event:** PostgreSQL menyimpan data operasional dan outbox. RabbitMQ mengirim event ke Report Service untuk proyeksi laporan.
@@ -25,15 +25,15 @@ Bagian ini membedakan konsep pada materi kuliah dari teknologi dan alur yang ben
 | Service registry dan service discovery | Layanan mendaftarkan nama, alamat, port, ID instance, dan health check ke Consul. Node.js mencari instance berstatus sehat dengan query Consul `passing=true`; Sales menggunakan hasil discovery untuk memanggil Allocation dan Inventory. | Jalankan `GET /api/discovery` dan lihat Consul UI. Ini membuktikan lookup layanan oleh aplikasi, bukan lookup Sales oleh Nginx. |
 | Nama layanan, bukan alamat IP tetap | Antar-container menggunakan nama layanan/alamat yang terdaftar, sehingga alamat IP container tidak ditulis tetap di kode pemanggil. | Pada proyek ini nama/endpoint lookup berasal dari Consul untuk panggilan antarlayanan. Nginx menggunakan DNS internal Docker untuk upstream Sales. |
 | API Gateway dan routing | Nginx menerima request dari frontend dan meneruskan path API ke backend yang sesuai. | `nginx/nginx.conf` berisi routing ke service. Berbeda dari contoh gateway yang melakukan discovery registry, upstream Sales di sini di-resolve oleh DNS Docker. |
-| Load balancing beberapa instance | Sales berjalan dengan tiga replika. Gateway utama memakai Nginx `least_conn`, yang memilih backend dengan koneksi aktif paling sedikit. | `GET /api/sales/whoami` dan distribusi instance pada benchmark membuktikan request mencapai beberapa replika. |
-| Perbandingan kinerja Round Robin dan Least Connections | Dua gateway memakai konfigurasi Nginx identik kecuali algoritma upstream: gateway utama memakai `least_conn`, gateway profil benchmark memakai Round Robin bawaan Nginx. Keduanya mengakses replika Sales yang sama. | `node tests/load-balancing-benchmark.mjs` menghasilkan throughput, p50/p95 latency, distribusi instance, dan jumlah kegagalan dengan jumlah request, concurrency, dan beban kerja yang sama. Endpoint beban sintetis hanya dapat dipakai Super Admin; hasilnya bukan benchmark transaksi bisnis atau bukti bahwa satu algoritma selalu lebih unggul. |
+| Load balancing beberapa instance | Keenam layanan aplikasi berjalan dengan tiga replika. Gateway utama memakai Nginx `least_conn`, yang memilih backend dengan koneksi aktif paling sedikit. | `docker compose ps` menunjukkan replika; benchmark mencatat ID instance untuk setiap layanan. |
+| Perbandingan kinerja Round Robin dan Least Connections | Dua gateway memakai konfigurasi Nginx identik kecuali algoritma upstream: gateway utama memakai `least_conn`, gateway profil benchmark memakai Round Robin bawaan Nginx. Keduanya mengakses replika yang sama untuk tiap layanan. | `node tests/load-balancing-benchmark.mjs` menguji endpoint sintetis pada Auth, Master Data, Inventory, Allocation, Sales, dan Report. Hasil memuat throughput, latensi, distribusi instance, dan kegagalan per putaran serta agregat. Endpoint hanya dapat dipakai Super Admin; hasilnya bukan benchmark transaksi bisnis atau bukti bahwa satu algoritma selalu lebih unggul. |
 | Komunikasi antarservice | Panggilan layanan yang diperlukan untuk transaksi menggunakan HTTP/JSON secara sinkron setelah alamat tujuan ditemukan. Event laporan dipublikasikan secara asinkron melalui RabbitMQ dengan pola outbox. | Ini setara pada tingkat konsep komunikasi layanan, tetapi bukan implementasi Spring `RestTemplate` `@LoadBalanced` pada materi. |
 | Health check dan instance sehat | Registrasi Consul menyertakan pemeriksaan endpoint `/health`; discovery Node.js hanya meminta instance dengan status `passing`. | `GET /api/discovery` menunjukkan layanan yang berhasil ditemukan dan merespons. Waktu pemulihan setelah kegagalan belum diuji sebagai pengujian failover. |
-| Replikasi dan kepemilikan data | Beberapa replika Sales berbagi PostgreSQL yang sama; domain layanan juga menggunakan database PostgreSQL bersama. | Ini bukan database terpisah untuk setiap service. Konsistensi transaksi ditangani pada alur aplikasi/database, bukan dijamin hanya oleh load balancing. |
+| Replikasi dan kepemilikan data | Tiga replika pada masing-masing layanan aplikasi berbagi PostgreSQL; replika Report juga memakai antrean RabbitMQ bersama. | Ini bukan database terpisah untuk setiap service. Konsistensi transaksi ditangani pada alur aplikasi/database, bukan dijamin hanya oleh load balancing. |
 
 ### Cara menyampaikan hasil secara akurat
 
-Kesimpulan yang didukung implementasi: **AgriPay menerapkan service discovery berbasis Consul untuk komunikasi antarlayanan, serta membandingkan Round Robin dan `least_conn` pada Nginx terhadap tiga replika Sales melalui DNS Docker.** Gateway aplikasi tetap memakai `least_conn`; gateway Round Robin hanya diaktifkan untuk eksperimen. Polanya berkaitan dengan materi Eureka, gateway, dan load balancing, tetapi pilihan registry dan jalur discovery gateway tidak sama persis.
+Kesimpulan yang didukung implementasi: **AgriPay menerapkan service discovery berbasis Consul untuk komunikasi antarlayanan, serta menyediakan perbandingan Round Robin dan `least_conn` pada Nginx terhadap tiga replika dari setiap layanan aplikasi melalui DNS Docker.** Gateway aplikasi tetap memakai `least_conn`; gateway Round Robin hanya diaktifkan untuk eksperimen. Benchmark menggunakan endpoint sintetis dan tidak menjalankan transaksi bisnis.
 
 Demonstrasi yang dapat direproduksi saat stack Docker aktif:
 
@@ -113,7 +113,7 @@ Status yang harus ditunjukkan:
 - PostgreSQL berstatus `healthy`.
 - RabbitMQ berstatus `healthy`.
 - Consul berstatus `healthy`.
-- Auth, Master Data, Inventory, Allocation, Report, dan tiga replika Sales aktif.
+- Masing-masing dari enam layanan aplikasi (Auth, Master Data, Inventory, Allocation, Sales, dan Report) memiliki tiga replika aktif.
 - Nginx load balancer dan frontend aktif.
 
 ### B. Verifikasi aplikasi melalui web
@@ -234,27 +234,27 @@ $whoamiResults.instanceId | Sort-Object -Unique
 
 ### Benchmark load balancing
 
-Benchmark membandingkan gateway Round Robin dengan gateway utama `least_conn`. Keduanya menggunakan konfigurasi proxy yang sama, service replicas yang sama, dan menerima request ke endpoint beban sintetis yang hanya dapat diakses Super Admin.
+Benchmark membandingkan gateway Round Robin dengan gateway utama `least_conn` pada endpoint sintetis di keenam layanan aplikasi. Kedua gateway menggunakan konfigurasi proxy dan jumlah replika yang sama. Endpoint hanya dapat diakses Super Admin dan tidak mengubah data bisnis.
 
 Aktifkan gateway Round Robin:
 
 ```powershell
-docker compose --profile benchmark up -d sales-load-balancer-round-robin
+docker compose --profile benchmark up -d --build sales-load-balancer-round-robin
 ```
 
-Jalankan benchmark (default: 240 request per algoritma per ronde, 30 request serentak, tiga ronde; urutan algoritma dibalik antar ronde):
+Jalankan benchmark (default: 240 request per layanan, algoritma, dan ronde; 30 request serentak; tiga ronde). Keenam layanan diuji, sehingga totalnya 4.320 request per algoritma dan 8.640 request untuk kedua algoritma:
 
 ```powershell
 node tests/load-balancing-benchmark.mjs
 ```
 
-Simpan hasil JSON untuk laporan:
+Jalankan langsung untuk melihat JSON di terminal. Untuk menyimpan salinan UTF-8 bagi laporan:
 
 ```powershell
-node tests/load-balancing-benchmark.mjs > benchmark-results.json
+node tests/load-balancing-benchmark.mjs | Out-File -FilePath benchmark-results.json -Encoding utf8
 ```
 
-Parameter yang dapat diatur: `BENCHMARK_REQUESTS`, `BENCHMARK_CONCURRENCY`, `BENCHMARK_ROUNDS`, `AGRIPAY_BASE_URL`, dan `AGRIPAY_ROUND_ROBIN_URL`. Respons sintetis memakai waktu kerja deterministik bervariasi 35–210 ms agar perbedaan request aktif dapat diamati. Bandingkan throughput, p50/p95 latency, kegagalan, dan distribusi instance; jalankan pada kondisi stack dan jumlah replika yang sama serta hindari trafik lain selama pengukuran. Pengujian ini mengukur endpoint sintetis, bukan kinerja keseluruhan transaksi bisnis.
+Parameter yang dapat diatur: `BENCHMARK_REQUESTS`, `BENCHMARK_CONCURRENCY`, `BENCHMARK_ROUNDS`, `AGRIPAY_BASE_URL`, dan `AGRIPAY_ROUND_ROBIN_URL`. Setiap layanan memiliki endpoint sintetis terlindungi yang memakai waktu kerja deterministik bervariasi 35–210 ms dan tidak mengubah data bisnis. JSON keluaran memuat metrik dan distribusi instance per putaran serta hasil agregat, terpisah menurut layanan dan algoritma. Pengujian ini mengukur endpoint sintetis pada API backend, bukan kinerja keseluruhan transaksi bisnis.
 
 Setelah selesai, hentikan gateway eksperimen:
 
@@ -419,11 +419,11 @@ Tahap kiri V-Model ditelusurkan ke pasangan verifikasi di sisi kanan. Status pen
 | FR-07: pemindahan antar lokasi | Inventory Service dengan kompensasi Saga | **Otomatis:** `allocation-transfer.mjs` melakukan transfer serentak dan memeriksa hasil alokasi; **manual:** periksa stok sumber/tujuan. |
 | FR-08: riwayat distribusi/transaksi | tabel pergerakan, transaksi, outbox, dan proyeksi laporan | **Otomatis:** kedua skrip memeriksa respons laporan; **manual:** cocokkan detail transaksi dan distribusi. |
 | FR-09: laporan | Report Service, filter, dan ekspor CSV | **Otomatis:** `api-smoke.mjs` memeriksa struktur laporan; **manual:** uji filter dan buka hasil CSV. |
-| Desain sistem dan komponen | Nginx, Consul, enam service aplikasi, PostgreSQL, RabbitMQ, dan Docker Compose | **Otomatis:** smoke test memeriksa load balancing, discovery, status service, dan laporan; benchmark membandingkan Round Robin dengan `least_conn`; **manual:** `docker compose ps` serta alur end-to-end berbasis peran. |
+| Desain sistem dan komponen | Nginx, Consul, enam service aplikasi (masing-masing tiga replika), PostgreSQL, RabbitMQ, dan Docker Compose | **Otomatis:** smoke test memeriksa load balancing, discovery, status service, dan laporan; benchmark membandingkan Round Robin dengan `least_conn` pada endpoint sintetis keenam service; **manual:** `docker compose ps` serta alur end-to-end berbasis peran. |
 
 Validasi otomatis yang tersedia:
 
 1. `node tests/api-smoke.mjs`: autentikasi/isolasi kios, beberapa replika Sales, pembatasan endpoint benchmark, service discovery, status Consul, dan laporan.
 2. `node tests/allocation-transfer.mjs`: persaingan pemindahan, batas penerimaan/penjualan terpisah, dan proyeksi laporan.
-3. `node tests/load-balancing-benchmark.mjs`: pengukuran komparatif Round Robin vs Least Connections; aktifkan gateway profil `benchmark` terlebih dahulu.
+3. `node tests/load-balancing-benchmark.mjs`: pengukuran komparatif Round Robin vs Least Connections untuk keenam layanan; bangun ulang stack dan aktifkan gateway profil `benchmark` terlebih dahulu.
 4. Pemeriksaan penerimaan FR yang ditandai **Manual** di atas perlu dijalankan dan didokumentasikan saat demonstrasi. Proyek belum mengklaim bahwa seluruh FR memiliki tes otomatis terpisah.

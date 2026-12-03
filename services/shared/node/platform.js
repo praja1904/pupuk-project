@@ -26,6 +26,17 @@ function allowRoles(...roles) {
   };
 }
 
+function benchmarkLoad(service, instanceId) {
+  return async (req, res) => {
+    const durationMs = Number(req.query.durationMs);
+    if (!Number.isSafeInteger(durationMs) || durationMs < 20 || durationMs > 250) {
+      return res.status(400).json({ error: "durationMs harus berupa bilangan bulat antara 20 dan 250" });
+    }
+    await new Promise(resolve => setTimeout(resolve, durationMs));
+    res.json({ service, instanceId, durationMs });
+  };
+}
+
 async function registerService(name, port) {
   const id = process.env.HOSTNAME || `${name}-${process.pid}`;
   const address = process.env.HOSTNAME || process.env.SERVICE_ADDRESS || name;
@@ -66,4 +77,4 @@ function internalHeaders() {
   return { "content-type": "application/json", "x-internal-service-token": process.env.INTERNAL_SERVICE_TOKEN };
 }
 
-module.exports = { authenticate, allowRoles, registerService, discoverService, internalHeaders };
+module.exports = { authenticate, allowRoles, benchmarkLoad, registerService, discoverService, internalHeaders };

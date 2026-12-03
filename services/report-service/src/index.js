@@ -1,7 +1,7 @@
 const amqp = require("amqplib");
 const express = require("express");
 const { Pool } = require("pg");
-const { authenticate, allowRoles, registerService } = require("../shared/node/platform");
+const { authenticate, allowRoles, benchmarkLoad, registerService } = require("../shared/node/platform");
 const { startOutboxPublisher } = require("../shared/node/outbox");
 
 const app = express();
@@ -9,6 +9,7 @@ app.get("/health", (_req, res) => res.json({ status: "ok", service: "report" }))
 app.use(authenticate);
 
 const port = Number(process.env.PORT || 3105);
+const instanceId = process.env.HOSTNAME || "report-unknown";
 const db = new Pool({
   host: process.env.POSTGRES_HOST,
   port: Number(process.env.POSTGRES_PORT || 5432),
@@ -17,6 +18,8 @@ const db = new Pool({
   database: process.env.POSTGRES_DB
 });
 let reconnectTimer = null;
+
+app.get("/reports/benchmark/load", allowRoles("super_admin"), benchmarkLoad("report", instanceId));
 
 app.get("/reports/export.csv", allowRoles("super_admin", "admin", "warehouse", "kiosk"), async (req, res) => {
   try {

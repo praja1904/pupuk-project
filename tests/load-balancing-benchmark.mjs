@@ -5,8 +5,17 @@ const roundRobinUrl = process.env.AGRIPAY_ROUND_ROBIN_URL || "http://127.0.0.1:8
 const requestCount = readPositiveInteger("BENCHMARK_REQUESTS", 240, 5000);
 const concurrency = readPositiveInteger("BENCHMARK_CONCURRENCY", 30, 200);
 const rounds = readPositiveInteger("BENCHMARK_ROUNDS", 3, 20);
-if (requestCount * rounds > 10000) {
-  throw new Error("BENCHMARK_REQUESTS × BENCHMARK_ROUNDS tidak boleh lebih dari 10000");
+const expectedInstances = 3;
+const services = [
+  { name: "auth", path: "/api/auth/benchmark/load" },
+  { name: "master_data", path: "/api/master/benchmark/load" },
+  { name: "inventory", path: "/api/inventory/benchmark/load" },
+  { name: "allocation", path: "/api/allocations/benchmark/load" },
+  { name: "sales", path: "/api/sales/benchmark/load" },
+  { name: "report", path: "/api/reports/benchmark/load" }
+];
+if (requestCount * rounds * services.length > 10000) {
+  throw new Error("BENCHMARK_REQUESTS × BENCHMARK_ROUNDS × jumlah layanan tidak boleh lebih dari 10000");
 }
 
 function readPositiveInteger(name, fallback, maximum) {
@@ -51,7 +60,7 @@ function createWorkload(round) {
   });
 }
 
-async function runRound(baseUrl, token, workload) {
+async function runRound(baseUrl, token, service, workload) {
   let nextRequest = 0;
   const latencies = [];
   const instances = new Map();
@@ -67,11 +76,13 @@ async function runRound(baseUrl, token, workload) {
       try {
         const result = await request(
           baseUrl,
-          `/api/sales/benchmark/load?durationMs=${durationMs}`,
+          `${service.path}?durationMs=${durationMs}`,
           { headers: { Authorization: `Bearer ${token}` } }
         );
-        if (typeof result.instanceId !== "string" || result.durationMs !== durationMs) {
-          throw new Error("Respons benchmark tidak memuat instanceId dan durationMs yang diharapkan");
+        if (result.service !== service.name.replace("_", "-")
+          || typeof result.instanceId !== "string"
+          || result.durationMs !== durationMs) {
+          throw new Error(`Respons benchmark ${service.name} tidak memuat identitas instance dan durationMs yang diharapkan`);
         }
         latencies.push(performance.now() - requestStartedAt);
         instances.set(result.instanceId, (instances.get(result.instanceId) || 0) + 1);
@@ -125,7 +136,14 @@ function summarize(roundResults) {
 
 try {
   const token = await login();
-  const resultSets = { round_robin: [], least_connections: [] };
+  const resultSets = Object.fromEntries(services.map(service => [
+    service.name,
+    { round_robin: [], least_connections: [] }
+  ]));
+  const roundSummaries = Object.fromEntries(services.map(service => [
+    service.name,
+    { round_robin: [], least_connections: [] }
+  ]));
   const gateways = {
     round_robin: roundRobinUrl,
     least_connections: leastConnectionsUrl
@@ -133,37 +151,60 @@ try {
 
   for (let round = 0; round < rounds; round += 1) {
     const workload = createWorkload(round);
-    const order = round % 2 === 0
-      ? ["round_robin", "least_connections"]
-      : ["least_connections", "round_robin"];
-    for (const algorithm of order) {
-      resultSets[algorithm].push(await runRound(gateways[algorithm], token, workload));
+    for (let serviceIndex = 0; serviceIndex < services.length; serviceIndex += 1) {
+      const service = services[serviceIndex];
+      const order = (round + serviceIndex) % 2 === 0
+        ? ["round_robin", "least_connections"]
+        : ["least_connections", "round_robin"];
+      for (const algorithm of order) {
+        const result = await runRound(gateways[algorithm], token, service, workload);
+        resultSets[service.name][algorithm].push(result);
+        roundSummaries[service.name][algorithm].push({
+          round: round + 1,
+          ...summarize([result])
+        });
+      }
     }
   }
 
   const report = {
     configuration: {
-      requestsPerAlgorithm: requestCount * rounds,
+      services: services.map(service => service.name),
+      replicasPerService: expectedInstances,
+      requestsPerServicePerAlgorithm: requestCount * rounds,
+      requestsPerAlgorithmAcrossServices: requestCount * rounds * services.length,
+      totalRequestsAcrossBothAlgorithms: requestCount * rounds * services.length * 2,
       concurrency,
       rounds,
       requestDurationMs: "deterministic varied workload: 35, 70, 105, 140, 175, 210",
       roundRobinGateway: roundRobinUrl,
       leastConnectionsGateway: leastConnectionsUrl
     },
-    results: {
-      round_robin: summarize(resultSets.round_robin),
-      least_connections: summarize(resultSets.least_connections)
-    }
+    results: Object.fromEntries(services.map(service => [
+      service.name,
+      Object.fromEntries(["round_robin", "least_connections"].map(algorithm => [
+        algorithm,
+        {
+          rounds: roundSummaries[service.name][algorithm],
+          ...summarize(resultSets[service.name][algorithm])
+        }
+      ]))
+    ]))
   };
   console.log(JSON.stringify(report, null, 2));
-  for (const [algorithm, result] of Object.entries(report.results)) {
-    if (result.failures > 0) {
-      console.error(`${algorithm}: ${result.failures} request gagal`);
-      process.exitCode = 1;
-    }
-    if (Object.keys(result.instanceDistribution).length < 2) {
-      console.error(`${algorithm}: request tidak tersebar ke beberapa instance Sales`);
-      process.exitCode = 1;
+  for (const [service, algorithms] of Object.entries(report.results)) {
+    for (const [algorithm, result] of Object.entries(algorithms)) {
+      if (result.failures > 0) {
+        console.error(`${service}/${algorithm}: ${result.failures} request gagal`);
+        process.exitCode = 1;
+      }
+      const observedInstances = Object.keys(result.instanceDistribution).length;
+      if (observedInstances !== expectedInstances) {
+        console.error(
+          `${service}/${algorithm}: diharapkan ${expectedInstances} replika, teramati ${observedInstances}`
+        );
+        process.exitCode = 1;
+      }
     }
   }
 } catch (error) {

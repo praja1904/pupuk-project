@@ -1,6 +1,7 @@
 import json
 import os
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -102,6 +103,19 @@ def outbox(cursor, event_id, event_type, payload):
 @app.get("/health")
 def health():
     return jsonify(status="ok", service="allocation", instanceId=instance_id)
+
+
+@app.get("/benchmark/load")
+@require_auth("super_admin")
+def benchmark_load():
+    try:
+        duration_ms = int(request.args.get("durationMs", ""))
+    except ValueError:
+        return jsonify(error="durationMs harus berupa bilangan bulat antara 20 dan 250"), 400
+    if duration_ms < 20 or duration_ms > 250:
+        return jsonify(error="durationMs harus berupa bilangan bulat antara 20 dan 250"), 400
+    time.sleep(duration_ms / 1000)
+    return jsonify(service="allocation", instanceId=instance_id, durationMs=duration_ms)
 
 
 @app.get("/allocations")

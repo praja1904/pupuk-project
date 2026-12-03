@@ -71,6 +71,7 @@ services:
       - pupuk-net
 
   auth-service:
+    scale: 3
     build:
       context: .
       dockerfile: services/auth-service/Dockerfile
@@ -102,6 +103,7 @@ services:
       - pupuk-net
 
   master-data-service:
+    scale: 3
     build:
       context: .
       dockerfile: services/master-data-service/Dockerfile
@@ -133,6 +135,7 @@ services:
       - pupuk-net
 
   report-service:
+    scale: 3
     build:
       context: .
       dockerfile: services/report-service/Dockerfile
@@ -167,6 +170,7 @@ services:
       - pupuk-net
 
   inventory-service:
+    scale: 3
     build:
       context: .
       dockerfile: services/inventory-service/Dockerfile
@@ -207,6 +211,7 @@ services:
       - pupuk-net
 
   allocation-service:
+    scale: 3
     build:
       context: .
       dockerfile: services/allocation-service/Dockerfile
@@ -335,6 +340,16 @@ services:
       frontend:
         condition: service_started
       sales-service:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      master-data-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      allocation-service:
+        condition: service_healthy
+      report-service:
         condition: service_healthy
     networks:
       - pupuk-net

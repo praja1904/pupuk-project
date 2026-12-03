@@ -2,12 +2,13 @@ const bcrypt = require("bcryptjs");
 const express = require("express");
 const jwt = require("jsonwebtoken");
 const { Pool } = require("pg");
-const { authenticate, allowRoles, registerService } = require("../shared/node/platform");
+const { authenticate, allowRoles, benchmarkLoad, registerService } = require("../shared/node/platform");
 
 const app = express();
 app.use(express.json({ limit: "32kb" }));
 
 const port = Number(process.env.PORT || 3100);
+const instanceId = process.env.HOSTNAME || "auth-unknown";
 const db = new Pool({
   host: process.env.POSTGRES_HOST,
   port: Number(process.env.POSTGRES_PORT || 5432),
@@ -26,17 +27,16 @@ async function prepareDemoUsers() {
   ];
 
   for (const user of demoUsers) {
-    const existing = await db.query("SELECT password FROM users WHERE username=$1", [user.username]);
     const hash = await bcrypt.hash(user.password, 12);
-    if (!existing.rows.length) {
-      await db.query("INSERT INTO users(username,password,role,kiosk_code) VALUES($1,$2,$3,$4)", [user.username, hash, user.role, user.kioskCode]);
-    } else {
-      await db.query("UPDATE users SET role=$1,kiosk_code=$2 WHERE username=$3", [user.role, user.kioskCode, user.username]);
-      if (!existing.rows[0].password.startsWith("$2")) {
-        const legacyPassword = existing.rows[0].password;
-        const legacyHash = await bcrypt.hash(legacyPassword, 12);
-        await db.query("UPDATE users SET password=$1 WHERE username=$2", [legacyHash, user.username]);
-      }
+    const existing = await db.query(
+      `INSERT INTO users(username,password,role,kiosk_code) VALUES($1,$2,$3,$4)
+       ON CONFLICT(username) DO UPDATE SET role=EXCLUDED.role,kiosk_code=EXCLUDED.kiosk_code
+       RETURNING password`,
+      [user.username, hash, user.role, user.kioskCode]
+    );
+    if (!existing.rows[0].password.startsWith("$2")) {
+      const legacyHash = await bcrypt.hash(existing.rows[0].password, 12);
+      await db.query("UPDATE users SET password=$1 WHERE username=$2", [legacyHash, user.username]);
     }
   }
 }
@@ -81,6 +81,8 @@ app.post("/login", async (req, res) => {
 });
 
 app.use(authenticate);
+
+app.get("/benchmark/load", allowRoles("super_admin"), benchmarkLoad("auth", instanceId));
 
 app.get("/users", allowRoles("super_admin"), async (_req, res) => {
   try {
